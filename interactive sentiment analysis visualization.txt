@@ -1,0 +1,512 @@
+library(shiny)
+library(ggplot2)
+library(plotly)
+library(wordcloud)
+library(dplyr)
+library(tidyr)
+library(ggalluvial)
+library(scales)
+library(ggthemes)
+library(lubridate)
+library(DescTools)
+library(shiny)
+library(ggplot2)
+library(plotly)
+library(wordcloud)
+library(dplyr)
+library(tidyr)
+library(ggalluvial)
+library(scales)
+library(ggthemes)
+library(lubridate)
+library(DescTools)
+library(treemapify)
+library(vcd)
+library(tidytext) 
+library(RColorBrewer)
+library(viridis)
+
+
+
+data <- read.csv("Best Sentiment.csv")
+lang_map <- c(
+  pt = "Portuguese",
+  ru = "Russian",
+  en = "English",
+  hi = "Hindi",
+  ja = "Japanese",
+  es = "Spanish",
+  de = "German",
+  fr = "French",
+  ar = "Arabic",
+  zh = "Chinese"
+)
+
+data$language <- lang_map[data$language]
+data$campaign_name <- gsub("(?<!^)([A-Z0-9])", " \\1", data$campaign_name, perl = TRUE)
+
+
+
+ui <- fluidPage(
+  titlePanel("Sentiment Analysis Dashboard"),
+  sidebarLayout(
+    sidebarPanel(
+      selectInput("platform", "Platform", choices = c("All", unique(data$platform)), selected = "All"),
+      selectInput("sentiment", "Sentiment", choices = c("All", unique(data$sentiment_label)), selected = "All"),
+      selectInput("campaign", "Campaign", choices = c("All", unique(data$campaign_name)), selected = "All")
+    ,selectInput("topic_category", "Topic Category", choices = c("All", unique(data$topic_category)), selected = "All")
+    ,selectInput("brand", "Brand Name", choices = c("All", unique(data$brand_name)), selected = "All"),
+    selectInput("emotion", "Emotion Type", choices = c("All", unique(data$emotion_type)), selected = "All")  
+    ),
+    mainPanel(
+      tabsetPanel(
+        
+        tabPanel("Emotion by Platform", plotlyOutput("plot1")),
+        tabPanel("Languages by Platform", plotlyOutput("plot2")),
+        
+        tabPanel("Brand Trends", plotlyOutput("plot3")),
+        tabPanel("Hashtag Cloud", plotOutput("plot4", height = "600px", width = "600px")),
+        
+        tabPanel("Heatmap", plotlyOutput("plot5")),
+        tabPanel("Confidence Interval of Toxicity", plotlyOutput("plot6")),
+        tabPanel("Confidence Interval of Engagement", plotlyOutput("plot7")),
+        tabPanel("Error Bars by Platform", plotlyOutput("plot8")),
+        tabPanel("Weekly Sentiment Pattern", plotlyOutput("plot9")),
+        tabPanel("Phase Toxicity Violin", plotlyOutput("plot10")),
+        
+        tabPanel("Brand Sentiment Time Series", plotlyOutput("plot11")),
+        tabPanel("Most Toxic Brands", plotlyOutput("plot12")),
+       
+        tabPanel("Campaign Duration vs Sentiment", plotlyOutput("plot13")),
+        tabPanel("Time of Day vs Engagement", plotlyOutput("plot14")),
+        tabPanel("Hourly Sentiment Variation", plotlyOutput("plot15")),
+       
+        tabPanel("Toxicity Violin by Platform", plotlyOutput("plot16")),
+         
+      )
+    )
+  )
+)
+
+server <- function(input, output) {
+  filtered <- reactive({
+    df <- data
+    if (input$platform != "All") df <- df[df$platform == input$platform, ]
+    if (input$sentiment != "All") df <- df[df$sentiment_label == input$sentiment, ]
+    if (input$campaign != "All") df <- df[df$campaign_name == input$campaign, ]
+    if (input$topic_category != "All") df <- df[df$topic_category == input$topic_category, ]
+    if (input$brand != "All") df <- df[df$brand_name == input$brand, ]
+    if (input$emotion != "All") df <- df[df$emotion_type == input$emotion, ]
+    df
+  })
+ 
+  
+ output$plot1 <- renderPlotly({
+  library(ggmosaic)
+  library(plotly)
+
+  p <- ggplot(filtered()) +
+    geom_mosaic(aes(weight = 1, x = product(platform), fill = emotion_type), na.rm = TRUE) +
+    labs(x = " ", y = " ", fill = "Emotion Type") +
+    theme_minimal(base_size = 10) +
+    theme(
+      axis.text.x = element_text(angle = 0, hjust = 1),
+      plot.title = element_text(hjust = 0.5)
+    ) +
+    scale_fill_brewer(palette = "Set2") +
+    ggtitle("Proportional Distribution of Emotion Types by Platform")
+
+  ggplotly(p)
+})
+
+  
+ 
+ output$plot2 <- renderPlotly({
+   p <- ggplot(filtered(), aes(x = platform, fill = language)) +
+     geom_bar(position = "dodge") +
+     scale_fill_viridis_d(option = "D") +
+     labs(
+       title = "Distribution of Languages Across Platforms",
+       x = "Platform",
+       y = "Count",
+       fill = "Language"
+     ) +
+     theme_minimal(base_size = 10) +
+     theme(plot.title = element_text(hjust = 0.5))
+   
+   ggplotly(p)
+ })
+ 
+
+ 
+  
+ output$plot3 <- renderPlotly({
+   p <- ggplot(filtered(), aes(x = as.Date(timestamp), y = engagement_rate, color = brand_name)) +
+     geom_line() +
+     labs(
+       title = "Engagement Rate Over Time by Brand",
+       x = "Date",
+       y = "Engagement Rate",
+       color = "Brand"
+     ) +
+     theme_minimal(base_size = 10) +
+     theme(
+       plot.title = element_text(hjust = 0.5),  
+       legend.title = element_text(size = 12),
+       legend.text = element_text(size = 11)
+     )
+   
+   ggplotly(p)
+ })
+ 
+ output$plot4 <- renderPlot({
+   par(mar = c(1, 1, 2, 1)) 
+   
+   wordcloud(
+     words = filtered()$hashtags,
+     max.words = 150,
+     random.order = FALSE,
+     scale = c(3, 0.5),        
+     rot.per = 0.15,           
+     min.freq = 2,             
+     colors = brewer.pal(8, "Dark2"),  
+     use.r.layout = FALSE     
+   )
+   
+   title("Hashtag Wordcloud", cex.main = 1.5)
+ })
+ 
+ 
+ output$plot5 <- renderPlotly({
+   heat_data <- filtered() %>%
+     mutate(day_of_week = factor(day_of_week, levels = c("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"))) %>%
+     group_by(day_of_week, platform) %>%
+     summarise(mean_eng = mean(engagement_rate, na.rm = TRUE), .groups = 'drop')
+   
+   p <- ggplot(heat_data, aes(x = day_of_week, y = platform, fill = mean_eng)) +
+     geom_tile(color = "white") +   
+     scale_fill_viridis_c(option = "C", name = "Avg Engagement") +
+     labs(
+       title = "Average Engagement Rate by Day and Platform",
+       x = "Day of the Week",
+       y = "Platform"
+     ) +
+     theme_minimal(base_size = 10) +
+     theme(
+       plot.title = element_text(hjust = 0.5),  
+       axis.text.x = element_text(angle = 0, hjust = 1)  
+     )
+   
+   ggplotly(p)
+ })
+ 
+
+ output$plot6 <- renderPlotly({
+   df <- filtered() %>%
+     group_by(platform) %>%
+     summarise(
+       mean_tox = mean(toxicity_score, na.rm = TRUE),
+       n = sum(!is.na(toxicity_score)),
+       sd = sd(toxicity_score, na.rm = TRUE),
+       .groups = "drop"
+     ) %>%
+     mutate(
+       se = sd / sqrt(n),
+       ci_95 = qt(0.975, df = n - 1) * se,
+       ci_90 = qt(0.95, df = n - 1) * se,
+       ci_80 = qt(0.90, df = n - 1) * se
+     )
+   
+   p <- ggplot(df, aes(x = platform, y = mean_tox)) +
+     geom_point(size = 3, color = "steelblue") +
+     geom_errorbar(aes(ymin = mean_tox - ci_95, ymax = mean_tox + ci_95),
+                   width = 0.2, color = "darkred", alpha = 0.9) +
+     geom_errorbar(aes(ymin = mean_tox - ci_90, ymax = mean_tox + ci_90),
+                   width = 0.15, color = "orange", alpha = 0.7) +
+     geom_errorbar(aes(ymin = mean_tox - ci_80, ymax = mean_tox + ci_80),
+                   width = 0.1, color = "green", alpha = 0.5) +
+     theme_minimal() +
+     labs(
+       title = "Mean Toxicity Score by Platform with 95%, 90%, and 80% confidence intervals",
+       
+       x = "Platform",
+       y = "Mean Toxicity Score"
+     )
+   
+   ggplotly(p)
+ })
+ 
+ 
+  
+  output$plot7 <- renderPlotly({
+    df <- filtered() %>%
+      group_by(platform) %>%
+      summarise(
+        mean_eng = mean(engagement_rate, na.rm = TRUE),
+        n = sum(!is.na(engagement_rate)),
+        sd = sd(engagement_rate, na.rm = TRUE),
+        .groups = "drop"
+      ) %>%
+      mutate(
+        se = sd / sqrt(n),
+        ci_95 = qt(0.975, df = n - 1) * se,
+        ci_90 = qt(0.95, df = n - 1) * se,
+        ci_80 = qt(0.90, df = n - 1) * se
+      )
+    
+    p <- ggplot(df, aes(x = platform, y = mean_eng)) +
+      geom_point(size = 3, color = "steelblue") +
+      geom_errorbar(aes(ymin = mean_eng - ci_95, ymax = mean_eng + ci_95),
+                    width = 0.2, color = "darkred", alpha = 0.9) +
+      geom_errorbar(aes(ymin = mean_eng - ci_90, ymax = mean_eng + ci_90),
+                    width = 0.15, color = "orange", alpha = 0.7) +
+      geom_errorbar(aes(ymin = mean_eng - ci_80, ymax = mean_eng + ci_80),
+                    width = 0.1, color = "green", alpha = 0.5) +
+      theme_minimal() +
+      labs(
+        title = "Mean Engagement Rate by Platform with 95%, 90%, and 80% confidence intervals",
+        x = "Platform",
+        y = "Mean Engagement Rate"
+      )
+    
+    ggplotly(p)
+  })
+  
+  
+  output$plot8 <- renderPlotly({
+    df <- filtered() %>%
+      group_by(platform) %>%
+      summarise(
+        mean_sentiment = mean(sentiment_score, na.rm = TRUE),
+        se = sd(sentiment_score, na.rm = TRUE) / sqrt(n())
+      )
+    
+    p <- ggplot(df, aes(x = platform, y = mean_sentiment)) +
+      geom_col(fill = "skyblue") +
+      geom_errorbar(aes(ymin = mean_sentiment - se, ymax = mean_sentiment + se), width = 0.2) +
+      labs(
+        title = "Mean Sentiment Score by Platform with Standard Error",
+        x = "Platform",
+        y = "Mean Sentiment Score"
+      ) +
+      theme_minimal()
+    
+    ggplotly(p)
+  })
+  
+  
+ 
+  output$plot9 <- renderPlotly({
+    df <- filtered()
+    df$week_day <- weekdays(as.Date(df$timestamp))
+    
+    
+    ordered_days <- c("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+    df$week_day <- factor(df$week_day, levels = ordered_days, ordered = TRUE)
+    
+    
+    summary_df <- df %>%
+      group_by(week_day) %>%
+      summarise(
+        mean_sentiment = mean(sentiment_score, na.rm = TRUE),
+        n = sum(!is.na(sentiment_score)),
+        sd = sd(sentiment_score, na.rm = TRUE),
+        .groups = "drop"
+      ) %>%
+      mutate(
+        se = sd / sqrt(n),
+        lower = mean_sentiment - se,
+        upper = mean_sentiment + se
+      )
+    
+   
+    p <- ggplot(summary_df, aes(x = week_day, y = mean_sentiment)) +
+      geom_col(fill = "steelblue") +
+      geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.2, color = "black") +
+      theme_minimal() +
+      labs(
+        title = "Mean Sentiment by Weekday with Standard Error",
+        x = "Weekday",
+        y = "Mean Sentiment"
+      )
+    
+    ggplotly(p)
+  })
+  
+  
+
+  output$plot10 <- renderPlotly({
+    p <- ggplot(filtered(), aes(x = campaign_phase, y = toxicity_score, fill = campaign_phase)) +
+      geom_violin(trim = FALSE, color = "black", alpha = 0.7) +
+      geom_boxplot(width = 0.1, fill = "white", outlier.shape = NA) +  # Overlay a boxplot for more detail
+      scale_fill_brewer(palette = "Set2") +
+      theme_minimal(base_size = 10) +
+      labs(
+        title = "Toxicity Score Distribution by Campaign Phase",
+        x = "Campaign Phase",
+        y = "Toxicity Score",
+        fill = "Campaign Phase"
+      ) +
+      theme(
+        plot.title = element_text(hjust = 0.5),
+        axis.text.x = element_text(angle = 0, hjust = 1)
+      )
+    
+    ggplotly(p, tooltip = c("x", "y"))
+  })
+  
+  
+ 
+  
+  
+  
+  output$plot11 <- renderPlotly({
+    df <- filtered()
+    df$date <- as.Date(df$timestamp)
+    df <- df %>%
+      group_by(date, brand_name) %>%
+      summarise(mean_sentiment = mean(sentiment_score, na.rm = TRUE), .groups = "drop")
+    
+    p <- ggplot(df, aes(x = date, y = mean_sentiment, color = brand_name)) +
+      geom_smooth(method = "loess", se = FALSE) +
+      theme_minimal() +
+      labs(
+        title = "Mean Sentiment Over Time by Brand",
+        x = "Date",
+        y = "Mean Sentiment"
+      )
+    
+    ggplotly(p)
+  })
+  
+  
+  
+  output$plot12 <- renderPlotly({
+    df <- filtered() %>%
+      group_by(brand_name) %>%
+      summarise(
+        avg_toxicity = mean(toxicity_score, na.rm = TRUE),
+        n = sum(!is.na(toxicity_score)),
+        sd = sd(toxicity_score, na.rm = TRUE),
+        .groups = "drop"
+      ) %>%
+      mutate(
+        se = sd / sqrt(n)
+      ) %>%
+      top_n(10, avg_toxicity)
+    
+    p <- ggplot(df, aes(x = reorder(brand_name, avg_toxicity), y = avg_toxicity)) +
+      geom_col(fill = "red") +
+      geom_errorbar(aes(ymin = avg_toxicity - se, ymax = avg_toxicity + se), width = 0.01) +
+      coord_flip() +
+      theme_minimal() +
+      labs(
+        title = "Top 10 Brands by Average Toxicity with Standard Error",
+        x = "Brand Name",
+        y = "Average Toxicity Score"
+      )
+    
+    ggplotly(p)
+  })
+  
+  
+  
+  
+  
+  output$plot13 <- renderPlotly({
+    df <- filtered() %>%
+      mutate(date = as.Date(timestamp)) %>%
+      group_by(campaign_name) %>%
+      summarise(
+        duration = as.numeric(max(date) - min(date)),
+        avg_sentiment = mean(sentiment_score, na.rm = TRUE),
+        .groups = "drop"
+      )
+    
+    p <- ggplot(df, aes(x = duration, y = avg_sentiment)) +
+      
+      geom_smooth(method = "loess", se = TRUE, color = "darkred") +
+      theme_minimal() +
+      labs(
+        title = "Campaign Duration vs Average Sentiment",
+        x = "Duration (days)",
+        y = "Average Sentiment"
+      )
+    
+    ggplotly(p)
+  })
+  
+  
+  
+  
+ 
+  output$plot14 <- renderPlotly({
+    df <- filtered() %>%
+      mutate(hour = hour(ymd_hms(timestamp))) %>%
+      group_by(hour) %>%
+      summarise(mean_engagement = mean(engagement_rate, na.rm = TRUE), .groups = "drop")
+    
+    p <- ggplot(df, aes(x = hour, y = mean_engagement)) +
+      geom_smooth(method = "loess", se = TRUE, color = "darkred") +
+      theme_minimal() +
+      labs(
+        title = "Mean Engagement Rate by Hour with Smooth Trend",
+        x = "Hour of Day",
+        y = "Mean Engagement Rate"
+      )
+    
+    ggplotly(p)
+  })
+  
+  
+  output$plot15 <- renderPlotly({
+    df <- filtered() %>%
+      mutate(hour = hour(ymd_hms(timestamp))) %>%
+      group_by(hour) %>%
+      summarise(mean_sentiment = mean(sentiment_score, na.rm = TRUE), .groups = "drop")
+    
+    p <- ggplot(df, aes(x = hour, y = mean_sentiment)) +
+      
+      geom_smooth(method = "loess", se = TRUE, color = "forestgreen") +
+      theme_minimal() +
+      labs(
+        title = "Mean Sentiment by Hour with Smooth Trend",
+        x = "Hour of Day",
+        y = "Mean Sentiment Score"
+      )
+    
+    ggplotly(p)
+  })
+  
+  
+ 
+
+  
+  output$plot16 <- renderPlotly({
+    df <- filtered()
+    
+    p <- ggplot(df, aes(x = platform, y = toxicity_score, fill = platform)) +
+      geom_violin(trim = FALSE, alpha = 0.7, color = "gray30") +
+      geom_boxplot(width = 0.1, outlier.shape = NA, fill = "white", color = "black") +
+      theme_minimal(base_size = 10) +
+      labs(
+        title = "Distribution of Toxicity Scores by Platform",
+        x = "Platform",
+        y = "Toxicity Score",
+        fill = "Platform"
+      ) +
+      scale_fill_brewer(palette = "Set2") +
+      theme(
+        plot.title = element_text( hjust = 0.5),
+        axis.text.x = element_text(angle = 0, hjust = 1)
+      )
+    
+    ggplotly(p, tooltip = c("x", "y", "fill"))
+  })
+  
+ 
+  
+ 
+}
+
+shinyApp(ui = ui, server = server)
